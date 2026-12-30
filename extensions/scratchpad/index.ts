@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { lstat, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { dirname } from "node:path";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -127,11 +129,16 @@ export default function scratchpad(
     // A pending notice on an abandoned branch must not suppress a new repair.
     pending = undefined;
   });
-  pi.on("session_shutdown", () => {
+  pi.on("session_shutdown", async ({ reason }) => {
+    const directory = state?.directory;
     state = undefined;
     pending = undefined;
-    // Keep files for /reload, session switches, and later resumption. These are
-    // temporary files, not durable storage; OS/manual cleanup may remove them.
+    if (reason !== "quit" || !directory) return;
+    // Never follow a replaced parent out of the scratchpad namespace.
+    const parent = await lstat(dirname(directory)).catch(() => undefined);
+    if (!parent?.isDirectory()) return;
+    if (process.getuid && parent.uid !== process.getuid()) return;
+    await rm(directory, { recursive: true, force: true });
   });
 
   pi.on("context_with_system", (event, ctx) => {

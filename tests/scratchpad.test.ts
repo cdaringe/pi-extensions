@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -387,6 +388,16 @@ describe("scratchpad context invariant", () => {
       "keep across resume",
     );
     expect(notices(restored)).toHaveLength(1);
+  });
+
+  it("removes the scratchpad and its contents on quit", async () => {
+    const { session, directory } = await createHarness();
+    await writeFile(join(directory, "scratch.txt"), "temporary");
+    await session.extensionRunner.emit({
+      type: "session_shutdown",
+      reason: "quit",
+    });
+    expect(existsSync(directory)).toBe(false);
   });
 
   it("gives forked history a new path and removes the inherited stale notice from requests", async () => {
