@@ -1,15 +1,22 @@
 import {
   mkdtemp,
+  readdir,
   readFile,
   rm,
   stat,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ensureScratchpadDirectory, scratchpadDirectory } from "./directory.js";
+import {
+  ensureScratchpadDirectory,
+  pruneScratchpads,
+  scratchpadDirectory,
+  touchScratchpad,
+} from "./directory.js";
 
 let tempDir: string;
 beforeEach(async () => {
@@ -30,6 +37,24 @@ describe("scratchpad directories", () => {
     if (process.getuid) {
       expect((await stat(first)).mode & 0o777).toBe(0o700);
       expect((await stat(dirname(first))).mode & 0o777).toBe(0o700);
+    }
+  });
+
+  it("expires abandoned scratchpads without requiring shutdown", async () => {
+    const current = await ensureScratchpadDirectory("current", tempDir);
+    const idle = await ensureScratchpadDirectory("idle", tempDir);
+    const stale = await ensureScratchpadDirectory("crashed", tempDir);
+    const unrelated = await mkdtemp(join(dirname(current), "other-"));
+    expect(await readdir(current)).toEqual([]);
+    await writeFile(join(stale, "artifact"), "temporary");
+    for (const path of [current, idle, stale, unrelated]) {
+      await utimes(path, 0, 0);
+    }
+    await touchScratchpad(idle);
+    await pruneScratchpads(current);
+    await expect(stat(stale)).rejects.toMatchObject({ code: "ENOENT" });
+    for (const path of [current, idle, unrelated]) {
+      expect((await stat(path)).isDirectory()).toBe(true);
     }
   });
 

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmod, lstat, mkdir } from "node:fs/promises";
+import { chmod, lstat, lutimes, mkdir, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -38,5 +38,24 @@ export async function ensureScratchpadDirectory(
   // existing symlink cannot redirect the scratchpad outside the temp namespace.
   await privateDirectory(resolve(directory, ".."));
   await privateDirectory(directory);
+  await touchScratchpad(directory);
   return directory;
+}
+
+export async function touchScratchpad(directory: string) {
+  const now = new Date();
+  await lutimes(directory, now, now);
+}
+
+export async function pruneScratchpads(current: string) {
+  const parent = resolve(current, "..");
+  const cutoff = Date.now() - 48 * 60 * 60 * 1000;
+  for (const name of await readdir(parent)) {
+    const path = join(parent, name);
+    if (path === current || !/^[a-f0-9]{64}$/.test(name)) continue;
+    const stat = await lstat(path).catch(() => undefined);
+    if (!stat?.isDirectory() || stat.mtimeMs >= cutoff) continue;
+    if (process.getuid && stat.uid !== process.getuid()) continue;
+    await rm(path, { recursive: true, force: true }).catch(() => {});
+  }
 }
